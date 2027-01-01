@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#db2777" />
+  <title>Rainbow Flower Mart — Accounting</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <!-- PDF & Excel libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <!-- Supabase JS Client -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+</head>
+<body>
+  <div id="app">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="logo">🌸</span>
+        <div>
+          <h1>Rainbow Flower Mart</h1>
+          <small id="sync-status-text">Offline Ready</small>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btn-sync" class="btn-sync" title="Sync with other phones">
+          <span id="sync-icon">🔄</span> Sync
+          <span id="pending-badge" class="badge hidden">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main id="main-content" class="main-content"></main>
+
+    <!-- Bottom Navigation (Mobile-first) -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="dashboard">
+        <span>🏠</span>
+        <small>Home</small>
+      </button>
+      <button class="nav-btn" data-tab="sales">
+        <span>🧾</span>
+        <small>Sales</small>
+      </button>
+      <button class="nav-btn" data-tab="purchases">
+        <span>💐</span>
+        <small>Purchase</small>
+      </button>
+      <button class="nav-btn" data-tab="payments">
+        <span>💰</span>
+        <small>Payments</small>
+      </button>
+      <button class="nav-btn" data-tab="more">
+        <span>📊</span>
+        <small>More</small>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Scripts -->
+  <script src="js/db.js" type="module"></script>
+  <script src="js/sync.js" type="module"></script>
+  <script src="js/export.js" type="module"></script>
+  <script src="js/app.js" type="module"></script>
+</body>
+</html>
