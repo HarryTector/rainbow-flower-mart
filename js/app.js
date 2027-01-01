@@ -275,8 +275,7 @@ function renderPayments(el) {
 }
 
 async function renderMore(el) {
-  const supaUrl = await getSetting('supabase_url', '');
-  const supaKey = await getSetting('supabase_key', '');
+  const clientId = await getSetting('google_client_id', '');
   const userName = await getSetting('user_name', 'Phone 1');
 
   el.innerHTML = `
@@ -327,19 +326,15 @@ async function renderMore(el) {
     </div>
 
     <div class="card">
-      <h2>☁️ Multi-Phone Cloud Sync Setup</h2>
+      <h2>☁️ Google Drive Sync (All 4 Phones)</h2>
       <form id="sync-config-form">
         <div class="form-group">
           <label>This Phone's Name</label>
           <input type="text" id="cfg-user" value="${userName}" />
         </div>
         <div class="form-group">
-          <label>Supabase Project URL</label>
-          <input type="url" id="cfg-url" value="${supaUrl}" placeholder="https://xyz.supabase.co" />
-        </div>
-        <div class="form-group">
-          <label>Supabase Anon Key</label>
-          <input type="text" id="cfg-key" value="${supaKey}" placeholder="eyJhbGci..." />
+          <label>Google OAuth Client ID</label>
+          <input type="text" id="cfg-client-id" value="${clientId}" placeholder="123456789-abc.apps.googleusercontent.com" />
         </div>
         <button type="submit" class="btn btn-secondary">Save Sync Settings</button>
       </form>
@@ -362,9 +357,8 @@ async function renderMore(el) {
   document.getElementById('sync-config-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     await setSetting('user_name', document.getElementById('cfg-user').value.trim());
-    await setSetting('supabase_url', document.getElementById('cfg-url').value.trim());
-    await setSetting('supabase_key', document.getElementById('cfg-key').value.trim());
-    showToast('Sync settings saved!');
+    await setSetting('google_client_id', document.getElementById('cfg-client-id').value.trim());
+    showToast('Google Drive sync settings saved!');
   });
 
   el.querySelectorAll('[data-lpdf]').forEach((btn) => {

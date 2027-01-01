@@ -16,8 +16,8 @@ An **offline-first, multi-phone mobile web app (PWA)** built for **Rainbow Flowe
 3. Go to **Settings → Pages → Branch: `main` → Save**.
 4. Your app will be live at `https://your-username.github.io/rainbow-flower-mart/`.
 
-## How to Enable Multi-Phone Sync (Free via Supabase)
-1. Create a free account at [Supabase](https://supabase.com) and create a new project.
-2. Open **SQL Editor** in Supabase, paste the contents of `supabase-schema.sql`, and click **Run**.
-3. Go to **Project Settings → API** and copy your **Project URL** and **anon public key**.
-4. On each of your 3–4 phones, open the app → **More** tab → **Multi-Phone Cloud Sync Setup**, paste the URL and Key, and tap **Save Sync Settings**.
+## How to Enable Multi-Phone Sync (Free via Google Drive)
+1. Go to [Google Cloud Console](https://console.cloud.google.com/), create a project, and enable the **Google Drive API**.
+2. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID** (Web application) and add your Vercel/Netlify URL under **Authorized JavaScript origins**.
+3. On each of your 3–4 phones, open the app → **More** tab → **Google Drive Sync**, paste your **Google OAuth Client ID**, and tap **Save Sync Settings**.
+4. Tap **Sync** in the top-right corner and sign in with the **same Gmail account** on all 4 phones.
