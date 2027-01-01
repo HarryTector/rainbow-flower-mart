@@ -1,4 +1,4 @@
-// PDF & Excel Export + WhatsApp Share for Rainbow Flower Mart
+// Pro PDF & Excel Export + WhatsApp Share for Rainbow Flower Mart
 
 function formatINR(num) {
   return 'Rs. ' + Number(num || 0).toLocaleString('en-IN', {
@@ -9,22 +9,14 @@ function formatINR(num) {
 
 async function shareFileOrDownload(blob, filename, phone = '', messageText = '') {
   const file = new File([blob], filename, { type: blob.type });
-
-  // Mobile phones support sharing files directly to WhatsApp
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({
-        files: [file],
-        title: filename,
-        text: messageText
-      });
+      await navigator.share({ files: [file], title: filename, text: messageText });
       return;
     } catch (err) {
       if (err.name === 'AbortError') return;
     }
   }
-
-  // Fallback: Download file & open WhatsApp chat
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -35,8 +27,7 @@ async function shareFileOrDownload(blob, filename, phone = '', messageText = '')
   if (messageText) {
     const cleanPhone = (phone || '').replace(/\D/g, '');
     const waPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-    const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(messageText)}`;
-    window.open(waUrl, '_blank');
+    window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(messageText)}`, '_blank');
   }
 }
 
@@ -44,57 +35,73 @@ export async function exportBillPDF(entry, partyPhone = '') {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF();
 
+  doc.setFillColor(219, 39, 119);
+  doc.rect(0, 0, 210, 28, 'F');
   doc.setFontSize(18);
-  doc.setTextColor(219, 39, 119);
-  doc.text('Rainbow Flower Mart', 14, 18);
+  doc.setTextColor(255, 255, 255);
+  doc.text('Rainbow Flower Mart', 14, 15);
+  doc.setFontSize(10);
+  doc.text('Wholesale Flower Merchants | INR (kg)', 14, 22);
 
+  doc.setTextColor(30);
   doc.setFontSize(11);
-  doc.setTextColor(60);
-  doc.text(`Bill / Receipt (${entry.type.toUpperCase()})`, 14, 26);
-  doc.text(`Date: ${entry.date}`, 14, 33);
-  doc.text(`Party: ${entry.party_name || 'Cash Customer'}`, 14, 40);
+  doc.text(`Bill No: ${entry.bill_no || entry.id.slice(-6).toUpperCase()}`, 14, 38);
+  doc.text(`Date: ${entry.date}`, 150, 38);
+  doc.text(`Party: ${entry.party_name || 'Cash Customer'}`, 14, 45);
+  doc.text(`Type: ${entry.type.toUpperCase()} (${(entry.payment_mode || 'cash').toUpperCase()})`, 14, 52);
+
+  const items = entry.items && entry.items.length
+    ? entry.items
+    : [{ flower_name: entry.flower_name || '-', weight_kg: entry.weight_kg || 0, rate_per_kg: entry.rate_per_kg || 0, total: entry.amount }];
 
   doc.autoTable({
-    startY: 48,
-    head: [['Flower / Item', 'Weight (kg)', 'Rate / kg', 'Mode', 'Amount (INR)']],
-    body: [[
-      entry.flower_name || '-',
-      entry.weight_kg ? `${entry.weight_kg} kg` : '-',
-      entry.rate_per_kg ? formatINR(entry.rate_per_kg) : '-',
-      (entry.payment_mode || 'cash').toUpperCase(),
-      formatINR(entry.amount)
-    ]],
+    startY: 58,
+    head: [['#', 'Flower Variety', 'Weight (kg)', 'Rate / kg', 'Amount (INR)']],
+    body: items.map((it, i) => [
+      i + 1,
+      it.flower_name,
+      `${it.weight_kg} kg`,
+      formatINR(it.rate_per_kg),
+      formatINR(it.total || (it.weight_kg * it.rate_per_kg))
+    ]),
     theme: 'grid',
     headStyles: { fillColor: [219, 39, 119] }
   });
 
-  const finalY = doc.lastAutoTable.finalY + 10;
+  let y = doc.lastAutoTable.finalY + 8;
+  doc.setFontSize(10);
+  if (entry.charges) { doc.text(`Packing/Transport Charges: ${formatINR(entry.charges)}`, 14, y); y += 6; }
+  if (entry.discount) { doc.text(`Discount: -${formatINR(entry.discount)}`, 14, y); y += 6; }
+
   doc.setFontSize(12);
-  doc.setTextColor(0);
-  doc.text(`Total Amount: ${formatINR(entry.amount)}`, 14, finalY);
-  if (entry.notes) {
+  doc.text(`Grand Total: ${formatINR(entry.amount)}`, 14, y); y += 7;
+  if (entry.paid_amount !== undefined) {
+    const bal = Math.max(0, Number(entry.amount) - Number(entry.paid_amount));
     doc.setFontSize(10);
-    doc.text(`Notes: ${entry.notes}`, 14, finalY + 8);
+    doc.text(`Paid: ${formatINR(entry.paid_amount)}   |   Balance (Udhar): ${formatINR(bal)}`, 14, y);
   }
 
   const blob = doc.output('blob');
-  const msg = `Rainbow Flower Mart\nBill for ${entry.party_name || 'Customer'}\nDate: ${entry.date}\nItem: ${entry.flower_name || '-'} (${entry.weight_kg || 0} kg)\nTotal: ${formatINR(entry.amount)}`;
+  const msg = `Rainbow Flower Mart\nBill ${entry.bill_no || ''} (${entry.date})\nParty: ${entry.party_name || 'Cash'}\nTotal: ${formatINR(entry.amount)}`;
   await shareFileOrDownload(blob, `Bill_${entry.date}_${entry.party_name || 'Cash'}.pdf`, partyPhone, msg);
 }
 
 export async function exportBillExcel(entry, partyPhone = '') {
-  const rows = [{
+  const items = entry.items && entry.items.length
+    ? entry.items
+    : [{ flower_name: entry.flower_name || '-', weight_kg: entry.weight_kg || 0, rate_per_kg: entry.rate_per_kg || 0, total: entry.amount }];
+
+  const rows = items.map((it) => ({
     Shop: 'Rainbow Flower Mart',
+    Bill_No: entry.bill_no || '',
     Date: entry.date,
-    Type: entry.type,
     Party: entry.party_name || 'Cash',
-    Flower: entry.flower_name || '-',
-    'Weight (kg)': Number(entry.weight_kg || 0),
-    'Rate per kg (INR)': Number(entry.rate_per_kg || 0),
-    'Payment Mode': entry.payment_mode || 'cash',
-    'Total Amount (INR)': Number(entry.amount || 0),
-    Notes: entry.notes || ''
-  }];
+    Flower: it.flower_name,
+    'Weight (kg)': Number(it.weight_kg || 0),
+    'Rate/kg (INR)': Number(it.rate_per_kg || 0),
+    'Item Total (INR)': Number(it.total || 0)
+  }));
+  rows.push({ Flower: 'GRAND TOTAL', 'Item Total (INR)': Number(entry.amount || 0) });
 
   const ws = window.XLSX.utils.json_to_sheet(rows);
   const wb = window.XLSX.utils.book_new();
@@ -102,36 +109,36 @@ export async function exportBillExcel(entry, partyPhone = '') {
   const wbout = window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 
-  const msg = `Rainbow Flower Mart - Bill (${entry.date}): ${formatINR(entry.amount)}`;
-  await shareFileOrDownload(blob, `Bill_${entry.date}_${entry.party_name || 'Cash'}.xlsx`, partyPhone, msg);
+  await shareFileOrDownload(blob, `Bill_${entry.date}_${entry.party_name || 'Cash'}.xlsx`, partyPhone, `Rainbow Flower Mart Bill: ${formatINR(entry.amount)}`);
 }
 
 export async function exportLedgerPDF(party, partyEntries, balance) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF();
 
-  doc.setFontSize(18);
-  doc.setTextColor(219, 39, 119);
-  doc.text('Rainbow Flower Mart', 14, 18);
+  doc.setFillColor(219, 39, 119);
+  doc.rect(0, 0, 210, 24, 'F');
+  doc.setFontSize(16);
+  doc.setTextColor(255, 255, 255);
+  doc.text('Rainbow Flower Mart — Ledger Statement', 14, 15);
 
-  doc.setFontSize(12);
   doc.setTextColor(0);
-  doc.text(`Ledger Statement: ${party.name} (${party.type.toUpperCase()})`, 14, 27);
+  doc.setFontSize(11);
+  doc.text(`Party: ${party.name} (${party.type.toUpperCase()})`, 14, 34);
   doc.setFontSize(10);
-  doc.text(`Phone: ${party.phone || '-'} | Generated: ${new Date().toLocaleDateString('en-IN')}`, 14, 34);
+  doc.text(`Phone: ${party.phone || '-'} | Generated: ${new Date().toLocaleDateString('en-IN')}`, 14, 41);
 
   const rows = partyEntries.map((e) => [
     e.date,
     e.type.replace('_', ' ').toUpperCase(),
-    e.flower_name || e.notes || '-',
-    e.weight_kg ? `${e.weight_kg} kg` : '-',
+    e.items ? e.items.map((i) => `${i.flower_name} (${i.weight_kg}kg)`).join(', ') : (e.flower_name || e.notes || '-'),
     (e.payment_mode || '').toUpperCase(),
     formatINR(e.amount)
   ]);
 
   doc.autoTable({
-    startY: 40,
-    head: [['Date', 'Type', 'Details', 'Weight', 'Mode', 'Amount (INR)']],
+    startY: 47,
+    head: [['Date', 'Type', 'Details', 'Mode', 'Amount (INR)']],
     body: rows,
     theme: 'grid',
     headStyles: { fillColor: [219, 39, 119] }
@@ -142,7 +149,7 @@ export async function exportLedgerPDF(party, partyEntries, balance) {
   doc.text(`Net Pending Balance: ${formatINR(balance)}`, 14, finalY);
 
   const blob = doc.output('blob');
-  const msg = `Rainbow Flower Mart\nLedger Statement for ${party.name}\nPending Balance: ${formatINR(balance)}`;
+  const msg = `Rainbow Flower Mart\nLedger for ${party.name}\nPending Balance: ${formatINR(balance)}`;
   await shareFileOrDownload(blob, `Ledger_${party.name}.pdf`, party.phone, msg);
 }
 
@@ -150,9 +157,7 @@ export async function exportLedgerExcel(party, partyEntries, balance) {
   const rows = partyEntries.map((e) => ({
     Date: e.date,
     Type: e.type,
-    Flower_or_Details: e.flower_name || e.notes || '-',
-    'Weight (kg)': Number(e.weight_kg || 0),
-    'Rate (INR)': Number(e.rate_per_kg || 0),
+    Details: e.items ? e.items.map((i) => `${i.flower_name} (${i.weight_kg}kg)`).join(', ') : (e.flower_name || e.notes || '-'),
     Mode: e.payment_mode || '',
     'Amount (INR)': Number(e.amount || 0)
   }));
@@ -164,6 +169,5 @@ export async function exportLedgerExcel(party, partyEntries, balance) {
   const wbout = window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 
-  const msg = `Rainbow Flower Mart - Ledger for ${party.name}. Pending: ${formatINR(balance)}`;
-  await shareFileOrDownload(blob, `Ledger_${party.name}.xlsx`, party.phone, msg);
+  await shareFileOrDownload(blob, `Ledger_${party.name}.xlsx`, party.phone, `Rainbow Flower Mart Ledger for ${party.name}: ${formatINR(balance)}`);
 }
