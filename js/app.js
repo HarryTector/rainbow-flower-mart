@@ -275,7 +275,7 @@ function renderPayments(el) {
 }
 
 async function renderMore(el) {
-  const clientId = await getSetting('google_client_id', '');
+  const clientId = await getSetting('google_client_id', '570624770236-tt03sgs3n319b86an0jr0nm4fbgl9beb.apps.googleusercontent.com');
   const userName = await getSetting('user_name', 'Phone 1');
 
   el.innerHTML = `

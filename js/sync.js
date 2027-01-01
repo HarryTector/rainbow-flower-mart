@@ -77,7 +77,7 @@ export async function syncWithCloud() {
     throw new Error('You are offline. Connect to the internet to sync.');
   }
 
-  const clientId = await getSetting('google_client_id', '');
+  const clientId = await getSetting('google_client_id', '570624770236-tt03sgs3n319b86an0jr0nm4fbgl9beb.apps.googleusercontent.com');
   if (!clientId) {
     throw new Error('Google Drive Sync not configured. Go to More -> Google Drive Sync.');
   }
