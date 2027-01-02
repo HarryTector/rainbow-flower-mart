@@ -1,32 +1,52 @@
-// Google Drive Sync Engine (verifies upload & supports silent background sync)
-import { getAll, putItem, clearStore, getSetting, setSetting } from './db.js?v=21';
+// Google Drive Sync Engine (reuses saved token & avoids repeated Google sign-in popups)
+import { getAll, putItem, clearStore, getSetting, setSetting } from './db.js?v=22';
 
 const DRIVE_FILE_NAME = 'rainbow-flower-mart-data.json';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-let cachedToken = null;
+const TOKEN_KEY = 'rfm_drive_token';
+const TOKEN_EXP_KEY = 'rfm_drive_token_exp';
 
-export function isDriveSignedIn() {
-  return Boolean(cachedToken);
+function getValidSavedToken() {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const exp = Number(localStorage.getItem(TOKEN_EXP_KEY) || 0);
+  if (token && Date.now() < exp - 60000) return token;
+  return null;
+}
+
+function saveToken(token, expiresInSec = 3600) {
+  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(TOKEN_EXP_KEY, String(Date.now() + Number(expiresInSec) * 1000));
+}
+
+function clearSavedToken() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(TOKEN_EXP_KEY);
 }
 
 function getAccessToken(clientId) {
+  const existing = getValidSavedToken();
+  if (existing) return Promise.resolve(existing);
+
   return new Promise((resolve, reject) => {
     if (!window.google?.accounts?.oauth2) {
       reject(new Error('Google Sign-In not loaded yet. Check internet and try again.'));
       return;
     }
+    const hadBefore = Boolean(localStorage.getItem('rfm_drive_consented'));
     const tokenClient = window.google.accounts.oauth2.initTokenClient({
       client_id: clientId,
       scope: DRIVE_SCOPE,
       callback: (resp) => {
-        if (resp.error) reject(new Error(resp.error));
-        else {
-          cachedToken = resp.access_token;
+        if (resp.error) {
+          reject(new Error(resp.error));
+        } else {
+          localStorage.setItem('rfm_drive_consented', '1');
+          saveToken(resp.access_token, resp.expires_in || 3600);
           resolve(resp.access_token);
         }
       }
     });
-    tokenClient.requestAccessToken({ prompt: cachedToken ? '' : 'consent' });
+    tokenClient.requestAccessToken({ prompt: hadBefore ? '' : 'consent' });
   });
 }
 
@@ -35,7 +55,7 @@ async function findDriveFile(token) {
   const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
     headers: { Authorization: `Bearer ${token}` }
   });
-  if (res.status === 401) cachedToken = null;
+  if (res.status === 401) clearSavedToken();
   if (!res.ok) {
     throw new Error(`Drive search failed (${res.status}). Sync stopped to protect data.`);
   }
@@ -97,7 +117,8 @@ export async function syncWithCloud({ silent = false } = {}) {
     throw new Error('You are offline. Connect to the internet to sync.');
   }
 
-  if (silent && !cachedToken) {
+  const savedToken = getValidSavedToken();
+  if (silent && !savedToken) {
     return null; // Never trigger a login popup on auto-sync
   }
 
@@ -107,7 +128,7 @@ export async function syncWithCloud({ silent = false } = {}) {
     throw new Error('Google OAuth Client ID not set. Go to More -> Sync & Shop Settings.');
   }
 
-  const token = silent ? cachedToken : await getAccessToken(clientId);
+  const token = silent ? savedToken : await getAccessToken(clientId);
   let fileId = await findDriveFile(token);
 
   const localParties = await getAll('parties');
@@ -138,7 +159,6 @@ export async function syncWithCloud({ silent = false } = {}) {
       synced_at: syncedAt
     });
 
-    // Re-download and verify this phone's records are present
     const verified = await downloadDriveFile(token, fileId);
     const ok =
       allRecordsPresent(localParties, verified.parties) &&

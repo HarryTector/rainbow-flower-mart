@@ -1,5 +1,5 @@
-import { getAll, putItem, softDelete, getSetting, setSetting, generateId } from './db.js?v=21';
-import { syncWithCloud } from './sync.js?v=21';
+import { getAll, putItem, softDelete, getSetting, setSetting, generateId } from './db.js?v=22';
+import { syncWithCloud } from './sync.js?v=22';
 import {
   exportBillPDF,
   exportBillExcel,
@@ -7,7 +7,7 @@ import {
   exportLedgerExcel,
   exportOwnerOverviewPDF,
   exportOwnerOverviewExcel
-} from './export.js?v=21';
+} from './export.js?v=22';
 
 let currentTab = 'dashboard';
 let currentUser = null;
