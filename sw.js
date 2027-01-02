@@ -1,9 +1,11 @@
-const CACHE_NAME = 'rainbow-flower-mart-v20';
+const CACHE_NAME = 'rainbow-flower-mart-v21';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './assets/logo.jpg',
+  './assets/icon-192.png',
+  './assets/icon-512.png',
   './css/styles.css',
   './fonts/fraunces.woff2',
   './fonts/inter.woff2',

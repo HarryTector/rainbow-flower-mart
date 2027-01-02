@@ -1,5 +1,5 @@
 // Google Drive Sync Engine (verifies upload & supports silent background sync)
-import { getAll, putItem, clearStore, getSetting, setSetting } from './db.js?v=20';
+import { getAll, putItem, clearStore, getSetting, setSetting } from './db.js?v=21';
 
 const DRIVE_FILE_NAME = 'rainbow-flower-mart-data.json';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';

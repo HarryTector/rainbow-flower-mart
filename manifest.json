@@ -1,22 +1,32 @@
 {
+  "id": "./",
   "name": "Rainbow Flower Mart",
   "short_name": "Rainbow Mart",
   "description": "Offline-first wholesale flower accounting app in INR (kg)",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#F8F5F2",
   "theme_color": "#2A1326",
   "orientation": "portrait",
   "icons": [
     {
-      "src": "./assets/logo.jpg",
+      "src": "./assets/icon-192.png",
       "sizes": "192x192",
-      "type": "image/jpeg"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
-      "src": "./assets/logo.jpg",
+      "src": "./assets/icon-512.png",
       "sizes": "512x512",
-      "type": "image/jpeg"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
