@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rainbow-flower-mart-v23';
+const CACHE_NAME = 'rainbow-flower-mart-v24';
 const ASSETS = [
   './',
   './index.html',

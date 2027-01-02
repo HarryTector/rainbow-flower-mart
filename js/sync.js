@@ -1,5 +1,5 @@
 // Google Drive Sync Engine (no server: remembers email hint, reuses token until expiry)
-import { getAll, putItem, clearStore, getSetting, setSetting } from './db.js?v=23';
+import { getAll, putItem, clearStore, getSetting, setSetting } from './db.js?v=24';
 
 const DRIVE_FILE_NAME = 'rainbow-flower-mart-data.json';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';

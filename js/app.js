@@ -1,6 +1,6 @@
-import { getAll, putItem, softDelete, getSetting, setSetting, generateId } from './db.js?v=23';
-import { syncWithCloud, isTokenExpired } from './sync.js?v=23';
-import { buildAnalysisReport } from './report.js?v=23';
+import { getAll, putItem, softDelete, getSetting, setSetting, generateId } from './db.js?v=24';
+import { syncWithCloud, isTokenExpired } from './sync.js?v=24';
+import { buildAnalysisReport } from './report.js?v=24';
 import {
   exportBillPDF,
   exportBillExcel,
@@ -8,7 +8,7 @@ import {
   exportLedgerExcel,
   exportAnalysisPDF,
   exportAnalysisExcel
-} from './export.js?v=23';
+} from './export.js?v=24';
 
 let currentTab = 'dashboard';
 let currentUser = null;
@@ -17,6 +17,7 @@ let isSaving = false;
 let isExporting = false;
 let inactivityTimer = null;
 const AUTO_LOCK_MS = 5 * 60 * 1000; // 5 minutes
+const SESSION_KEY = 'rfm_session';
 let parties = [];
 let entries = [];
 let flowers = [];
@@ -77,9 +78,22 @@ function showToast(msg) {
   setTimeout(() => toast.classList.add('hidden'), 3200);
 }
 
+function saveSession(user) {
+  if (!user) return;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({
+    id: user.id,
+    name: user.name,
+    lastActiveAt: Date.now()
+  }));
+}
+
+function clearSession() {
+  localStorage.removeItem(SESSION_KEY);
+}
+
 async function lockApp(reason = '') {
-  if (!currentUser) return;
   clearTimeout(inactivityTimer);
+  clearSession();
   toggleSidebar(false);
   document.getElementById('detail-modal').classList.add('hidden');
   currentUser = null;
@@ -93,6 +107,7 @@ async function lockApp(reason = '') {
 
 function resetInactivityTimer() {
   if (!currentUser) return;
+  saveSession(currentUser);
   clearTimeout(inactivityTimer);
   inactivityTimer = setTimeout(() => {
     lockApp('Auto-locked after 5 minutes of inactivity');
@@ -101,6 +116,16 @@ function resetInactivityTimer() {
 
 ['click', 'touchstart', 'keydown', 'input'].forEach((evt) => {
   document.addEventListener(evt, resetInactivityTimer, { passive: true });
+});
+
+window.addEventListener('beforeunload', (ev) => {
+  const hasDraft = cart.length > 0 ||
+    ((currentTab === 'sales' || currentTab === 'purchases') &&
+      (Boolean(document.getElementById('c-kg')?.value) || Boolean(document.getElementById('c-rate')?.value)));
+  if (currentUser && hasDraft) {
+    ev.preventDefault();
+    ev.returnValue = '';
+  }
 });
 
 async function seedDefaultFlowers() {
@@ -339,6 +364,7 @@ async function handleLogin(ev) {
   document.getElementById('side-add-user').classList.toggle('hidden', match.role !== 'admin');
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
+  saveSession(match);
   resetInactivityTimer();
   await setSetting('user_name', match.name);
   await refreshData();
@@ -1494,5 +1520,40 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-seedDefaultFlowers();
-checkFirstRun();
+async function initApp() {
+  setTimeout(() => {
+    document.getElementById('splash-screen')?.remove();
+  }, 1900);
+
+  await seedDefaultFlowers();
+
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (raw) {
+      const sess = JSON.parse(raw);
+      if (sess && Date.now() - Number(sess.lastActiveAt || 0) < AUTO_LOCK_MS) {
+        const allUsers = (await getAll('users')).filter((x) => !x.deleted);
+        const found = allUsers.find((u) => u.id === sess.id || u.name.toLowerCase() === String(sess.name || '').toLowerCase());
+        if (found) {
+          currentUser = found;
+          document.getElementById('sidebar-user').textContent = `${found.name} (${found.role === 'admin' ? 'Admin' : 'Staff'})`;
+          document.getElementById('side-add-user').classList.toggle('hidden', found.role !== 'admin');
+          document.getElementById('login-screen').classList.add('hidden');
+          document.getElementById('app').classList.remove('hidden');
+          resetInactivityTimer();
+          await refreshData();
+          render();
+          return;
+        }
+      }
+    }
+  } catch {
+    // Fall back to login screen
+  }
+
+  clearSession();
+  await checkFirstRun();
+  document.getElementById('login-screen').classList.remove('hidden');
+}
+
+initApp();

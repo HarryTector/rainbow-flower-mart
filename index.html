@@ -7,7 +7,7 @@
   <title>Rainbow Flower Mart — Accounting</title>
   <link rel="icon" type="image/png" href="assets/icon-192.png" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="css/styles.css?v=23" />
+  <link rel="stylesheet" href="css/styles.css?v=24" />
   <script src="lib/jspdf.umd.min.js" defer></script>
   <script src="lib/jspdf.plugin.autotable.min.js" defer></script>
   <script src="lib/xlsx.full.min.js" defer></script>
@@ -16,8 +16,15 @@
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
+  <!-- Animated Splash Screen -->
+  <div id="splash-screen" class="splash-screen" aria-hidden="true">
+    <div class="splash-logo-wrap">
+      <img src="assets/logo.jpg" alt="Rainbow Flower Mart" />
+    </div>
+  </div>
+
   <!-- Login / First-Time Setup Screen -->
-  <div id="login-screen" class="login-screen">
+  <div id="login-screen" class="login-screen hidden">
     <div id="login-card" class="login-card">
       <div class="login-logo-ring">
         <img src="assets/logo.jpg" alt="Rainbow Flower Mart" class="login-logo-img" />
@@ -169,10 +176,10 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="js/db.js?v=23" type="module"></script>
-  <script src="js/sync.js?v=23" type="module"></script>
-  <script src="js/report.js?v=23" type="module"></script>
-  <script src="js/export.js?v=23" type="module"></script>
-  <script src="js/app.js?v=23" type="module"></script>
+  <script src="js/db.js?v=24" type="module"></script>
+  <script src="js/sync.js?v=24" type="module"></script>
+  <script src="js/report.js?v=24" type="module"></script>
+  <script src="js/export.js?v=24" type="module"></script>
+  <script src="js/app.js?v=24" type="module"></script>
 </body>
 </html>
