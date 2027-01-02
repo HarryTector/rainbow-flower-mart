@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rainbow-flower-mart-v22';
+const CACHE_NAME = 'rainbow-flower-mart-v23';
 const ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const ASSETS = [
   './fonts/inter-semibold.woff2',
   './js/db.js',
   './js/sync.js',
+  './js/report.js',
   './js/export.js',
   './js/app.js',
   './lib/jspdf.umd.min.js',

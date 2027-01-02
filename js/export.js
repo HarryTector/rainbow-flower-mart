@@ -1,4 +1,4 @@
-// Detailed PDF (with UPI QR) & Excel Exports + WhatsApp Direct Share
+// PDF & Excel Exports (WhatsApp Share for Bills/Ledgers + Direct Download for Owner Analysis Reports)
 
 function formatINR(num) {
   return 'Rs. ' + Number(num || 0).toLocaleString('en-IN', {
@@ -10,7 +10,7 @@ function formatINR(num) {
 function getItems(entry) {
   if (entry.items && entry.items.length) return entry.items;
   return [{
-    flower_name: entry.flower_name || entry.notes || entry.type.toUpperCase(),
+    flower_name: entry.flower_name || entry.reason || entry.notes || entry.type.toUpperCase(),
     weight_kg: Number(entry.weight_kg || 0),
     rate_per_kg: Number(entry.rate_per_kg || 0),
     total: Number(entry.amount || 0)
@@ -24,6 +24,17 @@ function makeUpiQrDataUrl(upiId, amount, billNo) {
   qr.addData(upiUrl);
   qr.make();
   return qr.createDataURL(4, 2);
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 async function shareFileOrDownload(blob, filename, phone = '', messageText = '') {
@@ -40,13 +51,7 @@ async function shareFileOrDownload(blob, filename, phone = '', messageText = '')
     }
   }
 
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-
+  downloadBlob(blob, filename);
   if (waPhone || messageText) {
     window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(messageText)}`, '_blank');
   }
@@ -150,13 +155,16 @@ export async function exportLedgerPDF(party, partyEntries, openingBal, closingBa
   const rows = [];
   partyEntries.forEach((e) => {
     getItems(e).forEach((it) => {
+      const typeStr = e.type === 'adjustment'
+        ? (e.direction === 'decrease' ? 'ADJ (-)' : 'ADJ (+)')
+        : e.type.replace('_', ' ').toUpperCase();
       rows.push([
         e.date,
-        e.type.replace('_', ' ').toUpperCase(),
-        it.flower_name,
+        typeStr,
+        e.type === 'adjustment' ? (e.reason || 'Adjustment') : it.flower_name,
         it.weight_kg ? `${it.weight_kg} kg` : '-',
         it.rate_per_kg ? formatINR(it.rate_per_kg) : '-',
-        (e.payment_mode || '').toUpperCase(),
+        (e.payment_mode || '-').toUpperCase(),
         formatINR(it.total)
       ]);
     });
@@ -167,6 +175,7 @@ export async function exportLedgerPDF(party, partyEntries, openingBal, closingBa
     head: [['Date', 'Type', 'Flower / Details', 'Weight', 'Rate/kg', 'Mode', 'Amount (INR)']],
     body: rows.length ? rows : [['-', '-', 'No entries in selected date range', '-', '-', '-', '-']],
     theme: 'grid',
+    showHead: 'everyPage',
     headStyles: { fillColor: [42, 19, 38], textColor: [217, 188, 133] },
     styles: { fontSize: 8 }
   });
@@ -186,8 +195,8 @@ export async function exportLedgerExcel(party, partyEntries, openingBal, closing
     getItems(e).forEach((it) => {
       rows.push({
         Date: e.date,
-        Type: e.type.toUpperCase(),
-        Flower_or_Details: it.flower_name,
+        Type: e.type === 'adjustment' ? (e.direction === 'decrease' ? 'ADJ (-)' : 'ADJ (+)') : e.type.toUpperCase(),
+        Flower_or_Details: e.type === 'adjustment' ? (e.reason || 'Adjustment') : it.flower_name,
         'Weight (kg)': Number(it.weight_kg || 0),
         'Rate/kg (INR)': Number(it.rate_per_kg || 0),
         Mode: e.payment_mode || '',
@@ -207,98 +216,226 @@ export async function exportLedgerExcel(party, partyEntries, openingBal, closing
   await shareFileOrDownload(blob, `Ledger_${party.name}_${fromDate}_${toDate}.xlsx`, party.phone, msg);
 }
 
-export async function exportOwnerOverviewPDF(summary, filteredEntries, fromDate, toDate, adminPhone = '') {
+// Direct-download Owner Analysis Reports (NO WhatsApp share)
+export function exportAnalysisPDF(report, adminPhone = '') {
+  if (!window.jspdf) throw new Error('PDF library not loaded yet.');
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const filename = `RFM_Analysis_${report.fromDate}_to_${report.toDate}.pdf`;
 
-  doc.setFillColor(42, 19, 38);
-  doc.rect(0, 0, 210, 28, 'F');
-  doc.setFontSize(17);
-  doc.setTextColor(217, 188, 133);
-  doc.text('Rainbow Flower Mart — Owner Business Overview', 14, 15);
-  doc.setFontSize(10);
-  doc.setTextColor(255, 255, 255);
-  doc.text(adminPhone ? `Period: ${fromDate} to ${toDate} | Admin: +91 ${adminPhone}` : `Period: ${fromDate} to ${toDate}`, 14, 22);
+  const drawHeader = () => {
+    doc.setFillColor(42, 19, 38);
+    doc.rect(0, 0, 210, 24, 'F');
+    doc.setFontSize(15);
+    doc.setTextColor(217, 188, 133);
+    doc.text('Rainbow Flower Mart — Business Analysis', 14, 12);
+    doc.setFontSize(9);
+    doc.setTextColor(255, 255, 255);
+    doc.text(`Period: ${report.fromDate} to ${report.toDate}${adminPhone ? ` | Admin: +91 ${adminPhone}` : ''}`, 14, 19);
+  };
 
-  doc.setTextColor(20);
+  drawHeader();
+  let y = 32;
+
+  // 1. Outstanding
+  doc.setTextColor(42, 19, 38);
+  doc.setFontSize(12);
+  doc.text('1. Outstanding Summary', 14, y);
   doc.autoTable({
-    startY: 34,
-    head: [['Metric', 'Amount (INR)']],
-    body: [
-      ['Total Sales', formatINR(summary.sales)],
-      ['Total Purchases', formatINR(summary.purchases)],
-      ['Total Expenses', formatINR(summary.expenses)],
-      ['Net Profit (Sales - Purchase - Expense)', formatINR(summary.profit)],
-      ['Buyer Udhar (To Receive)', formatINR(summary.buyerPending)],
-      ['Supplier Udhar (To Pay)', formatINR(summary.supplierPending)]
-    ],
+    startY: y + 3,
+    head: [['Party', 'Type', 'Opening', 'Sales/Purch', 'Recd/Paid', 'Adj', 'Closing', 'Last Pay']],
+    body: report.outstanding.map((r) => [
+      r.partyName,
+      r.partyType,
+      r.opening.toFixed(2),
+      r.salesOrPurchases.toFixed(2),
+      r.receivedOrPaid.toFixed(2),
+      r.adjustments.toFixed(2),
+      r.closing.toFixed(2),
+      r.lastPaymentDate
+    ]),
+    foot: [[
+      'TOTALS',
+      `Debtors: ${formatINR(report.totalDebtors)}`,
+      '', '', '', '',
+      `Creditors: ${formatINR(report.totalCreditors)}`,
+      ''
+    ]],
     theme: 'grid',
-    headStyles: { fillColor: [42, 19, 38], textColor: [217, 188, 133] }
+    showHead: 'everyPage',
+    headStyles: { fillColor: [42, 19, 38], textColor: [217, 188, 133] },
+    footStyles: { fillColor: [248, 245, 242], textColor: [42, 19, 38], fontStyle: 'bold' },
+    styles: { fontSize: 7.5 },
+    margin: { top: 28 }
   });
 
-  const rows = [];
-  filteredEntries.forEach((e) => {
-    getItems(e).forEach((it) => {
-      rows.push([
-        e.date,
-        e.party_name || e.type.toUpperCase(),
-        e.type.toUpperCase(),
-        it.flower_name,
-        it.weight_kg ? `${it.weight_kg} kg` : '-',
-        it.rate_per_kg ? formatINR(it.rate_per_kg) : '-',
-        formatINR(it.total)
-      ]);
+  if (report.advances.length > 0) {
+    y = doc.lastAutoTable.finalY + 8;
+    doc.setFontSize(11);
+    doc.text('Advances (Overpaid)', 14, y);
+    doc.autoTable({
+      startY: y + 3,
+      head: [['Party', 'Type', 'Advance Amount (INR)']],
+      body: report.advances.map((a) => [a.partyName, a.partyType, formatINR(a.advanceAmount)]),
+      theme: 'grid',
+      showHead: 'everyPage',
+      headStyles: { fillColor: [42, 19, 38], textColor: [217, 188, 133] },
+      styles: { fontSize: 8 }
     });
-  });
+  }
 
+  // 2. Flower Summary
+  y = doc.lastAutoTable.finalY + 10;
+  doc.setFontSize(12);
+  doc.text('2. Flower Summary (Sell & Buy Separate)', 14, y);
+  const flowerRows = [
+    ...report.flowerSummary.sell.map((f) => ['SELL', f.flower, f.kg.toFixed(2), f.avgRate.toFixed(2), f.minRate.toFixed(2), f.maxRate.toFixed(2), f.amount.toFixed(2)]),
+    ...report.flowerSummary.buy.map((f) => ['BUY', f.flower, f.kg.toFixed(2), f.avgRate.toFixed(2), f.minRate.toFixed(2), f.maxRate.toFixed(2), f.amount.toFixed(2)])
+  ];
   doc.autoTable({
-    startY: doc.lastAutoTable.finalY + 10,
-    head: [['Date', 'Party', 'Type', 'Flower / Item', 'Weight', 'Rate', 'Amount (INR)']],
-    body: rows.length ? rows : [['-', '-', '-', 'No entries in this period', '-', '-', '-']],
+    startY: y + 3,
+    head: [['Side', 'Flower', 'Total kg', 'Avg Rate', 'Lowest', 'Highest', 'Total (INR)']],
+    body: flowerRows.length ? flowerRows : [['-', 'No flower trades in period', '-', '-', '-', '-', '-']],
     theme: 'grid',
+    showHead: 'everyPage',
     headStyles: { fillColor: [42, 19, 38], textColor: [217, 188, 133] },
     styles: { fontSize: 8 }
   });
 
-  const blob = doc.output('blob');
-  const msg = `Rainbow Flower Mart — Owner Overview (${fromDate} to ${toDate})\nSales: ${formatINR(summary.sales)}\nPurchases: ${formatINR(summary.purchases)}\nExpenses: ${formatINR(summary.expenses)}\nNet Profit: ${formatINR(summary.profit)}`;
-  await shareFileOrDownload(blob, `Owner_Overview_${fromDate}_to_${toDate}.pdf`, adminPhone, msg);
+  // 3. Ageing
+  y = doc.lastAutoTable.finalY + 10;
+  doc.setFontSize(12);
+  doc.text(`3. Ageing as on ${report.toDate}`, 14, y);
+  const ageTotals = report.ageing.reduce((acc, a) => ({
+    d0_7: acc.d0_7 + a.d0_7,
+    d8_30: acc.d8_30 + a.d8_30,
+    d30_plus: acc.d30_plus + a.d30_plus,
+    unknown: acc.unknown + a.unknown,
+    totalDue: acc.totalDue + a.totalDue
+  }), { d0_7: 0, d8_30: 0, d30_plus: 0, unknown: 0, totalDue: 0 });
+
+  doc.autoTable({
+    startY: y + 3,
+    head: [['Party', 'Type', '0-7 Days', '8-30 Days', '>30 Days', 'Date Unknown', 'Total Due']],
+    body: report.ageing.map((a) => [
+      a.partyName, a.partyType, a.d0_7.toFixed(2), a.d8_30.toFixed(2), a.d30_plus.toFixed(2), a.unknown.toFixed(2), a.totalDue.toFixed(2)
+    ]),
+    foot: [[
+      'TOTAL', '', ageTotals.d0_7.toFixed(2), ageTotals.d8_30.toFixed(2), ageTotals.d30_plus.toFixed(2), ageTotals.unknown.toFixed(2), ageTotals.totalDue.toFixed(2)
+    ]],
+    theme: 'grid',
+    showHead: 'everyPage',
+    headStyles: { fillColor: [42, 19, 38], textColor: [217, 188, 133] },
+    footStyles: { fillColor: [248, 245, 242], textColor: [42, 19, 38], fontStyle: 'bold' },
+    styles: { fontSize: 7.5 }
+  });
+
+  // 4. Party Details
+  for (const pd of report.partyDetails) {
+    y = doc.lastAutoTable.finalY + 10;
+    if (y > 250) { doc.addPage(); y = 20; }
+    doc.setFontSize(11);
+    doc.setTextColor(42, 19, 38);
+    doc.text(`Party Detail: ${pd.party.partyName} (Open: ${formatINR(pd.party.opening)} | Close: ${formatINR(pd.party.closing)})`, 14, y);
+    doc.autoTable({
+      startY: y + 3,
+      head: [['Date', 'Bill', 'Flower', 'kg', 'Rate', 'Amount', 'Recd/Paid', 'Mode', 'Reason', 'Balance']],
+      body: pd.rows.length ? pd.rows.map((r) => [
+        r.date,
+        r.billNo,
+        r.flower,
+        r.kg ? r.kg.toFixed(2) : '-',
+        r.rate ? r.rate.toFixed(2) : '-',
+        r.amount ? r.amount.toFixed(2) : '-',
+        r.receivedOrPaid ? r.receivedOrPaid.toFixed(2) : '-',
+        r.mode,
+        r.reason || '-',
+        r.runningBalance !== null ? r.runningBalance.toFixed(2) : ''
+      ]) : [['-', '-', 'No entries in period', '-', '-', '-', '-', '-', '-', pd.party.closing.toFixed(2)]],
+      theme: 'grid',
+      showHead: 'everyPage',
+      headStyles: { fillColor: [42, 19, 38], textColor: [217, 188, 133] },
+      styles: { fontSize: 7 }
+    });
+  }
+
+  // Page numbers
+  const pageCount = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFontSize(8);
+    doc.setTextColor(110, 98, 107);
+    doc.text(`Rainbow Flower Mart | Page ${i} of ${pageCount}`, 14, 290);
+  }
+
+  downloadBlob(doc.output('blob'), filename);
 }
 
-export async function exportOwnerOverviewExcel(summary, filteredEntries, fromDate, toDate, adminPhone = '') {
-  const summarySheet = window.XLSX.utils.json_to_sheet([
-    { Metric: 'Period', Value: `${fromDate} to ${toDate}` },
-    { Metric: 'Total Sales (INR)', Value: summary.sales },
-    { Metric: 'Total Purchases (INR)', Value: summary.purchases },
-    { Metric: 'Total Expenses (INR)', Value: summary.expenses },
-    { Metric: 'Net Profit (INR)', Value: summary.profit },
-    { Metric: 'Buyer Udhar Pending (INR)', Value: summary.buyerPending },
-    { Metric: 'Supplier Udhar Pending (INR)', Value: summary.supplierPending }
-  ]);
+export function exportAnalysisExcel(report) {
+  if (!window.XLSX) throw new Error('Excel library not loaded yet.');
+  const filename = `RFM_Analysis_${report.fromDate}_to_${report.toDate}.xlsx`;
+
+  const outRows = report.outstanding.map((r) => ({
+    Party: r.partyName,
+    Type: r.partyType,
+    'Opening (INR)': Number(r.opening),
+    'Sales/Purchases (INR)': Number(r.salesOrPurchases),
+    'Received/Paid (INR)': Number(r.receivedOrPaid),
+    'Adjustments (INR)': Number(r.adjustments),
+    'Closing (INR)': Number(r.closing),
+    'Last Payment Date': r.lastPaymentDate
+  }));
+  outRows.push({ Party: 'TOTAL DEBTORS', 'Closing (INR)': Number(report.totalDebtors) });
+  outRows.push({ Party: 'TOTAL CREDITORS', 'Closing (INR)': Number(report.totalCreditors) });
 
   const detailRows = [];
-  filteredEntries.forEach((e) => {
-    getItems(e).forEach((it) => {
+  report.partyDetails.forEach((pd) => {
+    pd.rows.forEach((r) => {
       detailRows.push({
-        Date: e.date,
-        Party: e.party_name || e.type.toUpperCase(),
-        Type: e.type.toUpperCase(),
-        Flower_or_Item: it.flower_name,
-        'Weight (kg)': Number(it.weight_kg || 0),
-        'Rate/kg (INR)': Number(it.rate_per_kg || 0),
-        Mode: e.payment_mode || '',
-        'Amount (INR)': Number(it.total || 0)
+        Party: r.partyName,
+        Type: r.partyType === 'buyer' ? 'Customer' : 'Vendor',
+        Date: r.date,
+        'Bill No': r.billNo,
+        Flower: r.flower,
+        'Weight (kg)': Number(r.kg),
+        'Rate (INR)': Number(r.rate),
+        'Amount (INR)': Number(r.amount),
+        'Received/Paid (INR)': Number(r.receivedOrPaid),
+        Mode: r.mode,
+        Reason: r.reason,
+        'Running Balance (INR)': r.runningBalance !== null ? Number(r.runningBalance) : ''
       });
     });
   });
 
-  const detailSheet = window.XLSX.utils.json_to_sheet(detailRows.length ? detailRows : [{ Date: 'No entries' }]);
+  const flowerRows = [
+    ...report.flowerSummary.sell.map((f) => ({
+      Side: 'SELL', Flower: f.flower, 'Total kg': Number(f.kg), 'Average Rate (INR)': Number(f.avgRate.toFixed(2)),
+      'Lowest Rate (INR)': Number(f.minRate), 'Highest Rate (INR)': Number(f.maxRate), 'Total Amount (INR)': Number(f.amount)
+    })),
+    ...report.flowerSummary.buy.map((f) => ({
+      Side: 'BUY', Flower: f.flower, 'Total kg': Number(f.kg), 'Average Rate (INR)': Number(f.avgRate.toFixed(2)),
+      'Lowest Rate (INR)': Number(f.minRate), 'Highest Rate (INR)': Number(f.maxRate), 'Total Amount (INR)': Number(f.amount)
+    }))
+  ];
+
+  const ageRows = report.ageing.map((a) => ({
+    Party: a.partyName,
+    Type: a.partyType,
+    '0-7 Days (INR)': Number(a.d0_7),
+    '8-30 Days (INR)': Number(a.d8_30),
+    'Over 30 Days (INR)': Number(a.d30_plus),
+    'Date Unknown (INR)': Number(a.unknown),
+    'Total Due (INR)': Number(a.totalDue)
+  }));
+
   const wb = window.XLSX.utils.book_new();
-  window.XLSX.utils.book_append_sheet(wb, summarySheet, 'Business Summary');
-  window.XLSX.utils.book_append_sheet(wb, detailSheet, 'All Details');
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(outRows.length ? outRows : [{ Info: 'No data' }]), 'Outstanding');
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(detailRows.length ? detailRows : [{ Info: 'No data' }]), 'Party Detail');
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(flowerRows.length ? flowerRows : [{ Info: 'No data' }]), 'Flower Summary');
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(ageRows.length ? ageRows : [{ Info: 'No data' }]), 'Ageing');
+
   const wbout = window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-
-  const msg = `Rainbow Flower Mart — Owner Overview (${fromDate} to ${toDate}) | Profit: ${formatINR(summary.profit)}`;
-  await shareFileOrDownload(blob, `Owner_Overview_${fromDate}_to_${toDate}.xlsx`, adminPhone, msg);
+  downloadBlob(blob, filename);
 }

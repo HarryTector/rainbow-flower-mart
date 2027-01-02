@@ -1,18 +1,20 @@
-import { getAll, putItem, softDelete, getSetting, setSetting, generateId } from './db.js?v=22';
-import { syncWithCloud } from './sync.js?v=22';
+import { getAll, putItem, softDelete, getSetting, setSetting, generateId } from './db.js?v=23';
+import { syncWithCloud, isTokenExpired } from './sync.js?v=23';
+import { buildAnalysisReport } from './report.js?v=23';
 import {
   exportBillPDF,
   exportBillExcel,
   exportLedgerPDF,
   exportLedgerExcel,
-  exportOwnerOverviewPDF,
-  exportOwnerOverviewExcel
-} from './export.js?v=22';
+  exportAnalysisPDF,
+  exportAnalysisExcel
+} from './export.js?v=23';
 
 let currentTab = 'dashboard';
 let currentUser = null;
 let isFirstSetup = false;
 let isSaving = false;
+let isExporting = false;
 let inactivityTimer = null;
 const AUTO_LOCK_MS = 5 * 60 * 1000; // 5 minutes
 let parties = [];
@@ -164,9 +166,12 @@ async function refreshData() {
   }
 
   const lastSyncIso = await getSetting('last_synced_at', '');
-  const syncLabel = lastSyncIso
+  let syncLabel = lastSyncIso
     ? `Last synced: ${new Date(lastSyncIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     : 'Last synced: Never';
+  if (isTokenExpired()) {
+    syncLabel = 'Tap Sync to reconnect';
+  }
   document.getElementById('sync-status-text').textContent = syncLabel;
 }
 
@@ -189,6 +194,9 @@ function calcPartyBalance(party, upToDate = null) {
       if (e.type === 'purchase' && e.payment_mode === 'credit') bal += Number(e.amount);
       if (e.type === 'payment_out') bal -= Number(e.amount);
     }
+    if (e.type === 'adjustment') {
+      bal += e.direction === 'decrease' ? -Number(e.amount) : Number(e.amount);
+    }
   }
   return bal;
 }
@@ -196,7 +204,7 @@ function calcPartyBalance(party, upToDate = null) {
 function getEntryItems(e) {
   if (e.items && e.items.length) return e.items;
   return [{
-    flower_name: e.flower_name || e.notes || e.type.toUpperCase(),
+    flower_name: e.flower_name || e.reason || e.notes || e.type.toUpperCase(),
     weight_kg: Number(e.weight_kg || 0),
     rate_per_kg: Number(e.rate_per_kg || 0),
     total: Number(e.amount || 0)
@@ -380,18 +388,16 @@ function renderDashboard(el) {
       `).join('') || '<p style="color:var(--muted);font-size:14px;">No entries yet.</p>'}
     </div>
 
-    <!-- 5. Business Overview & 7-day Chart -->
-    <div class="card">
-      <h2>${ico('pdf', 18)} Business Overview</h2>
-      <div class="row-2">
-        <div class="form-group"><label>From Date</label><input type="date" id="ov-from" value="${monthStartStr()}" /></div>
-        <div class="form-group"><label>To Date</label><input type="date" id="ov-to" value="${today}" /></div>
+    <!-- 5. Admin Quick Analysis Report & 7-day Chart -->
+    ${currentUser?.role === 'admin' ? `
+      <div class="card">
+        <h2>${ico('pdf', 18)} Analysis Report (1st of Month to Today)</h2>
+        <div class="row-2">
+          <button id="btn-ov-pdf" class="btn btn-primary">${ico('pdf', 18)} Report PDF</button>
+          <button id="btn-ov-xlsx" class="btn btn-secondary">${ico('excel', 18)} Report Excel</button>
+        </div>
       </div>
-      <div class="row-2">
-        <button id="btn-ov-pdf" class="btn btn-primary">${ico('pdf', 18)} Owner PDF</button>
-        <button id="btn-ov-xlsx" class="btn btn-secondary">${ico('excel', 18)} Owner Excel</button>
-      </div>
-    </div>
+    ` : ''}
 
     <div class="card">
       <h2>${ico('chart', 18)} Last 7 Days: Sales vs Purchases</h2>
@@ -414,29 +420,32 @@ function renderDashboard(el) {
     b.addEventListener('click', () => openEntryModal(b.dataset.open));
   });
 
-  const getOverviewPayload = () => {
-    const from = document.getElementById('ov-from').value || '2000-01-01';
-    const to = document.getElementById('ov-to').value || todayStr();
-    const filtered = entries.filter((e) => e.date >= from && e.date <= to);
-    const sales = filtered.filter((e) => e.type === 'sale').reduce((s, e) => s + Number(e.amount), 0);
-    const purchases = filtered.filter((e) => e.type === 'purchase').reduce((s, e) => s + Number(e.amount), 0);
-    const expenses = filtered.filter((e) => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
-    return {
-      from,
-      to,
-      filtered,
-      summary: { sales, purchases, expenses, profit: sales - purchases - expenses, buyerPending, supplierPending }
+  if (currentUser?.role === 'admin') {
+    const runQuickAnalysis = async (kind) => {
+      if (isExporting) return;
+      isExporting = true;
+      showToast('Preparing report...');
+      try {
+        const rep = buildAnalysisReport({
+          parties,
+          entries,
+          fromDate: monthStartStr(),
+          toDate: todayStr(),
+          partyTypeFilter: 'both',
+          partyIdFilter: 'all'
+        });
+        if (kind === 'pdf') exportAnalysisPDF(rep, await getActiveAdminPhone());
+        else exportAnalysisExcel(rep);
+        showToast('Report downloaded!');
+      } catch (err) {
+        showToast(err.message || 'Report failed');
+      } finally {
+        isExporting = false;
+      }
     };
-  };
-
-  document.getElementById('btn-ov-pdf').addEventListener('click', async () => {
-    const { from, to, filtered, summary } = getOverviewPayload();
-    exportOwnerOverviewPDF(summary, filtered, from, to, await getActiveAdminPhone());
-  });
-  document.getElementById('btn-ov-xlsx').addEventListener('click', async () => {
-    const { from, to, filtered, summary } = getOverviewPayload();
-    exportOwnerOverviewExcel(summary, filtered, from, to, await getActiveAdminPhone());
-  });
+    document.getElementById('btn-ov-pdf')?.addEventListener('click', () => runQuickAnalysis('pdf'));
+    document.getElementById('btn-ov-xlsx')?.addEventListener('click', () => runQuickAnalysis('xlsx'));
+  }
 
   if (window.Chart) {
     const labels = [];
@@ -692,14 +701,14 @@ function renderTradeForm(el, type) {
 }
 
 function renderPayments(el) {
-  const e = editingEntry && ['expense', 'payment_in', 'payment_out'].includes(editingEntry.type) ? editingEntry : null;
+  const e = editingEntry && ['expense', 'payment_in', 'payment_out', 'adjustment'].includes(editingEntry.type) ? editingEntry : null;
   const pre = prefillPayment;
   prefillPayment = null;
-  const recentPay = entries.filter((x) => ['expense', 'payment_in', 'payment_out'].includes(x.type)).slice(0, 10);
+  const recentPay = entries.filter((x) => ['expense', 'payment_in', 'payment_out', 'adjustment'].includes(x.type)).slice(0, 12);
 
   el.innerHTML = `
     <div class="card">
-      <h2>${ico('wallet', 18)} ${e ? 'Edit Payment / Expense' : 'Record Payment / Expense'}</h2>
+      <h2>${ico('wallet', 18)} ${e ? 'Edit Entry' : 'Record Payment, Adjustment or Expense'}</h2>
       <form id="pay-form">
         <div class="row-2">
           <div class="form-group">
@@ -707,13 +716,14 @@ function renderPayments(el) {
             <select id="p-type">
               <option value="payment_in">Payment Received (Customer)</option>
               <option value="payment_out">Payment Paid (Farmer)</option>
+              <option value="adjustment">Adjustment (Due +/-)</option>
               <option value="expense">Shop Expense</option>
             </select>
           </div>
           <div class="form-group"><label>Date</label><input type="date" id="p-date" value="${e ? esc(e.date) : todayStr()}" required /></div>
         </div>
         <div class="form-group">
-          <label>Select Party (for Settlement)</label>
+          <label>Select Party</label>
           <select id="p-party">
             <option value="">-- Cash / Shop Expense --</option>
             ${parties.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.type)} • Bal: ${inr(calcPartyBalance(p))})</option>`).join('')}
@@ -724,27 +734,31 @@ function renderPayments(el) {
           <button type="button" id="p-fill-bal" class="btn btn-primary btn-sm">Settle Full Balance</button>
         </div>
         <div class="row-2">
-          <div class="form-group"><label>Amount (₹)</label><input type="number" inputmode="decimal" step="0.01" id="p-amount" value="${e ? e.amount : (pre ? pre.amount : '')}" required /></div>
-          <div class="form-group">
+          <div class="form-group"><label>Amount (₹)</label><input type="number" inputmode="decimal" min="0.01" step="0.01" id="p-amount" value="${e ? e.amount : (pre ? pre.amount : '')}" required /></div>
+          <div class="form-group" id="p-mode-wrap">
             <label>Mode</label>
             <select id="p-mode"><option value="cash">Cash</option><option value="upi">UPI</option></select>
           </div>
+          <div class="form-group hidden" id="p-dir-wrap">
+            <label>Adjustment Type</label>
+            <select id="p-dir"><option value="increase">Increase due (+)</option><option value="decrease">Reduce due (-)</option></select>
+          </div>
         </div>
-        <div class="form-group"><label>Notes (Settlement, Transport, Ice, etc.)</label><input type="text" id="p-notes" value="${e ? esc(e.notes || '') : (pre ? 'Balance Settlement' : '')}" placeholder="Details" /></div>
+        <div class="form-group"><label id="p-notes-label">Notes (Settlement, Transport, Ice, etc.)</label><input type="text" id="p-notes" value="${e ? esc(e.reason || e.notes || '') : (pre ? 'Balance Settlement' : '')}" placeholder="Details" /></div>
         <div class="row-2">
-          <button type="submit" class="btn btn-primary">${e ? 'Update' : 'Save & Settle'}</button>
+          <button type="submit" class="btn btn-primary">${e ? 'Update' : 'Save'}</button>
           ${e ? '<button type="button" id="p-cancel" class="btn btn-secondary">Cancel</button>' : ''}
         </div>
       </form>
     </div>
 
     <div class="card">
-      <h2>Recent Payments &amp; Expenses</h2>
+      <h2>Recent Payments, Adjustments &amp; Expenses</h2>
       ${recentPay.map((x) => `
         <div class="list-item">
           <div>
             <strong>${esc(x.party_name || 'Expense')}</strong>
-            <div class="list-sub">${esc(x.date)} • ${esc(x.notes || '')} <span class="mode-badge">${modeLabel(x.payment_mode)}</span></div>
+            <div class="list-sub">${esc(x.date)} • ${esc(x.type === 'adjustment' ? (x.direction === 'decrease' ? 'Reduce due' : 'Increase due') : x.type.replace('_', ' ').toUpperCase())} • ${esc(x.reason || x.notes || '')}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;">
             <strong class="list-amt">${inr(x.amount)}</strong>
@@ -762,9 +776,15 @@ function renderPayments(el) {
   const balHint = document.getElementById('p-bal-hint');
   const balText = document.getElementById('p-bal-text');
 
-  const updateBalHint = () => {
+  const updateFormMode = () => {
+    const isAdj = pTypeEl.value === 'adjustment';
+    document.getElementById('p-mode-wrap').classList.toggle('hidden', isAdj);
+    document.getElementById('p-dir-wrap').classList.toggle('hidden', !isAdj);
+    document.getElementById('p-notes-label').textContent = isAdj ? 'Reason (Required)' : 'Notes (Settlement, Transport, Ice, etc.)';
+    document.getElementById('p-notes').required = isAdj;
+
     const party = parties.find((p) => p.id === pPartyEl.value);
-    if (!party || pTypeEl.value === 'expense') {
+    if (!party || pTypeEl.value === 'expense' || isAdj) {
       balHint.classList.add('hidden');
       return;
     }
@@ -780,29 +800,32 @@ function renderPayments(el) {
     pTypeEl.value = e.type;
     pPartyEl.value = e.party_id || '';
     document.getElementById('p-mode').value = e.payment_mode || 'cash';
+    if (e.direction) document.getElementById('p-dir').value = e.direction;
     document.getElementById('p-cancel').onclick = () => { editingEntry = null; render(); };
   } else if (pre) {
     pTypeEl.value = pre.type;
     pPartyEl.value = pre.party_id;
   }
-  updateBalHint();
-  pPartyEl.addEventListener('change', updateBalHint);
-  pTypeEl.addEventListener('change', updateBalHint);
+  updateFormMode();
+  pPartyEl.addEventListener('change', updateFormMode);
+  pTypeEl.addEventListener('change', updateFormMode);
 
   document.getElementById('pay-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (isSaving) return;
+    const type = pTypeEl.value;
     const amt = parseFloat(pAmtEl.value);
-    if (!Number.isFinite(amt) || amt <= 0) {
-      showToast('Amount must be greater than zero');
-      return;
-    }
+    const partyId = pPartyEl.value;
+    const notesVal = document.getElementById('p-notes').value.trim();
+
+    if (!Number.isFinite(amt) || amt <= 0) { showToast('Amount must be greater than zero'); return; }
+    if (type === 'adjustment' && !partyId) { showToast('Select a party for adjustment'); return; }
+    if (type === 'adjustment' && !notesVal) { showToast('Reason is required for adjustment'); return; }
+
     const subBtn = ev.target.querySelector('button[type="submit"]');
     isSaving = true;
     if (subBtn) { subBtn.disabled = true; subBtn.textContent = 'Saving...'; }
     try {
-      const type = pTypeEl.value;
-      const partyId = pPartyEl.value;
       const party = parties.find((p) => p.id === partyId);
       const now = new Date().toISOString();
       const actor = currentUser?.name || 'Staff';
@@ -816,14 +839,16 @@ function renderPayments(el) {
         party_id: type === 'expense' ? null : (partyId || null),
         party_name: type === 'expense' ? 'Shop Expense' : (party ? party.name : 'Cash'),
         amount: amt,
-        payment_mode: document.getElementById('p-mode').value,
-        notes: document.getElementById('p-notes').value.trim(),
+        payment_mode: type === 'adjustment' ? 'adjustment' : document.getElementById('p-mode').value,
+        direction: type === 'adjustment' ? document.getElementById('p-dir').value : undefined,
+        reason: type === 'adjustment' ? notesVal : undefined,
+        notes: notesVal,
         created_by: e ? e.created_by : actor,
         updated_by: actor,
         history
       });
       editingEntry = null;
-      showToast('Saved! Balance updated.');
+      showToast('Saved!');
       await refreshData();
       render();
       silentAutoSync();
@@ -992,7 +1017,10 @@ function renderManage(el) {
           </div>
           <div class="form-group"><label>Opening Balance (₹)</label><input type="number" inputmode="decimal" step="0.01" id="pty-open" value="${ep ? (ep.opening_balance || 0) : 0}" /></div>
         </div>
-        <div class="form-group"><label>WhatsApp Number (10 digits)</label><input type="tel" inputmode="tel" id="pty-phone" value="${ep ? esc(ep.phone || '') : ''}" placeholder="9876543210" required /></div>
+        <div class="row-2">
+          <div class="form-group"><label>Opening Balance Date</label><input type="date" id="pty-open-date" value="${ep ? esc(ep.opening_date || '') : ''}" /></div>
+          <div class="form-group"><label>WhatsApp Number (10 digits)</label><input type="tel" inputmode="tel" id="pty-phone" value="${ep ? esc(ep.phone || '') : ''}" placeholder="9876543210" required /></div>
+        </div>
         <div class="row-2">
           <button type="submit" class="btn btn-primary">${ep ? 'Update Party' : 'Save Party'}</button>
           ${ep ? '<button type="button" id="pty-cancel" class="btn btn-secondary">Cancel</button>' : ''}
@@ -1006,7 +1034,7 @@ function renderManage(el) {
         <div class="list-item">
           <div>
             <strong>${esc(p.name)}</strong>
-            <div class="list-sub">${esc(p.type.toUpperCase())} • WA: ${esc(p.phone || '-')} • Opening: ${inr(p.opening_balance || 0)}</div>
+            <div class="list-sub">${esc(p.type.toUpperCase())} • WA: ${esc(p.phone || '-')} • Opening: ${inr(p.opening_balance || 0)} (${esc(p.opening_date || 'Date unknown')})</div>
           </div>
           <div style="display:flex;gap:6px;">
             <button class="btn btn-primary btn-sm" data-edit-pty="${esc(p.id)}">${ico('edit', 14)}</button>
@@ -1040,11 +1068,18 @@ function renderManage(el) {
 
   document.getElementById('party-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    const openBal = parseFloat(document.getElementById('pty-open').value) || 0;
+    const openDate = document.getElementById('pty-open-date').value;
+    if (!ep && openBal !== 0 && !openDate) {
+      showToast('Enter Opening Balance Date for non-zero opening balance');
+      return;
+    }
     await putItem('parties', {
       id: ep ? ep.id : generateId('pty'),
       name: document.getElementById('pty-name').value.trim(),
       type: document.getElementById('pty-type').value,
-      opening_balance: parseFloat(document.getElementById('pty-open').value) || 0,
+      opening_balance: openBal,
+      opening_date: openDate || (ep ? ep.opening_date || '' : ''),
       phone: document.getElementById('pty-phone').value.trim()
     });
     editingParty = null;
@@ -1244,18 +1279,151 @@ async function renderSyncSettings(el) {
   });
 }
 
+function renderAnalysis(el) {
+  if (currentUser?.role !== 'admin') {
+    el.innerHTML = `<div class="card"><p>Only Admin can view Analysis Reports.</p></div>`;
+    return;
+  }
+
+  let partyFilterSearch = '';
+  const buildOpts = (typeFilter, q) => {
+    const list = parties.filter((p) => {
+      if (typeFilter === 'buyer' && p.type !== 'buyer') return false;
+      if (typeFilter === 'supplier' && p.type !== 'supplier') return false;
+      return p.name.toLowerCase().includes(q.toLowerCase());
+    });
+    return '<option value="all">All Parties</option>' + list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.type)})</option>`).join('');
+  };
+
+  el.innerHTML = `
+    <div class="card">
+      <h2>${ico('chart', 18)} Analysis Reports</h2>
+      <div class="row-2">
+        <div class="form-group"><label>From Date</label><input type="date" id="ar-from" value="${monthStartStr()}" /></div>
+        <div class="form-group"><label>To Date</label><input type="date" id="ar-to" value="${todayStr()}" /></div>
+      </div>
+      <div class="row-2">
+        <div class="form-group">
+          <label>Type</label>
+          <select id="ar-type">
+            <option value="both">Both (Customers &amp; Vendors)</option>
+            <option value="buyer">Customers Only</option>
+            <option value="supplier">Vendors Only</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Search Party</label>
+          <input type="text" id="ar-search" placeholder="Search..." />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Select Party</label>
+        <select id="ar-party">${buildOpts('both', '')}</select>
+      </div>
+      <div class="row-2" style="margin-bottom:8px;">
+        <button type="button" id="ar-preview" class="btn btn-secondary">Preview</button>
+        <button type="button" id="ar-pdf" class="btn btn-primary">${ico('pdf', 16)} Download PDF</button>
+      </div>
+      <button type="button" id="ar-xlsx" class="btn btn-gold">${ico('excel', 16)} Download Excel</button>
+    </div>
+    <div id="ar-preview-box"></div>
+  `;
+
+  const typeEl = document.getElementById('ar-type');
+  const searchEl = document.getElementById('ar-search');
+  const partyEl = document.getElementById('ar-party');
+  const refreshPartyDropdown = () => {
+    partyEl.innerHTML = buildOpts(typeEl.value, partyFilterSearch);
+  };
+  typeEl.addEventListener('change', refreshPartyDropdown);
+  searchEl.addEventListener('input', (ev) => {
+    partyFilterSearch = ev.target.value;
+    refreshPartyDropdown();
+  });
+
+  const getReport = () => buildAnalysisReport({
+    parties,
+    entries,
+    fromDate: document.getElementById('ar-from').value || '2000-01-01',
+    toDate: document.getElementById('ar-to').value || todayStr(),
+    partyTypeFilter: typeEl.value,
+    partyIdFilter: partyEl.value
+  });
+
+  document.getElementById('ar-preview').addEventListener('click', () => {
+    const rep = getReport();
+    const box = document.getElementById('ar-preview-box');
+    box.innerHTML = `
+      <div class="card">
+        <h2>Outstanding (${rep.outstanding.length})</h2>
+        <div class="list-sub" style="margin-bottom:8px;">Debtors: <strong>${inr(rep.totalDebtors)}</strong> • Creditors: <strong>${inr(rep.totalCreditors)}</strong></div>
+        ${rep.outstanding.map((r) => `
+          <div class="list-item">
+            <div>
+              <strong>${esc(r.partyName)}</strong>
+              <div class="list-sub">${esc(r.partyType)} • Open: ${inr(r.opening)} • Sales/Purch: ${inr(r.salesOrPurchases)} • Paid/Recd: ${inr(r.receivedOrPaid)} • Adj: ${inr(r.adjustments)}</div>
+            </div>
+            <strong class="list-amt ${r.closing > 0 ? 'text-red' : 'text-green'}">${inr(r.closing)}</strong>
+          </div>
+        `).join('') || '<p>No records.</p>'}
+      </div>
+      <div class="card">
+        <h2>Flower Summary</h2>
+        <div class="list-sub"><strong>SELL:</strong> ${rep.flowerSummary.sell.map((f) => `${esc(f.flower)} (${f.kg}kg, Avg ${inr(f.avgRate)})`).join(' | ') || 'None'}</div>
+        <div class="list-sub" style="margin-top:6px;"><strong>BUY:</strong> ${rep.flowerSummary.buy.map((f) => `${esc(f.flower)} (${f.kg}kg, Avg ${inr(f.avgRate)})`).join(' | ') || 'None'}</div>
+      </div>
+      <div class="card">
+        <h2>Ageing as on ${esc(rep.toDate)}</h2>
+        ${rep.ageing.map((a) => `
+          <div class="list-item">
+            <div>
+              <strong>${esc(a.partyName)}</strong>
+              <div class="list-sub">0-7d: ${inr(a.d0_7)} | 8-30d: ${inr(a.d8_30)} | &gt;30d: ${inr(a.d30_plus)} | Unknown: ${inr(a.unknown)}</div>
+            </div>
+            <strong class="list-amt">${inr(a.totalDue)}</strong>
+          </div>
+        `).join('') || '<p>No dues.</p>'}
+      </div>
+    `;
+  });
+
+  const doDownload = async (kind) => {
+    if (isExporting) return;
+    isExporting = true;
+    showToast('Preparing report...');
+    try {
+      const rep = getReport();
+      if (kind === 'pdf') exportAnalysisPDF(rep, await getActiveAdminPhone());
+      else exportAnalysisExcel(rep);
+      showToast('Report downloaded!');
+    } catch (err) {
+      showToast(err.message || 'Report failed');
+    } finally {
+      isExporting = false;
+    }
+  };
+  document.getElementById('ar-pdf').addEventListener('click', () => doDownload('pdf'));
+  document.getElementById('ar-xlsx').addEventListener('click', () => doDownload('xlsx'));
+}
+
 function renderMore(el) {
   const isAdmin = currentUser?.role === 'admin';
   el.innerHTML = `
     <div class="card">
       <h2>More Options</h2>
       <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">Signed in as <strong>${esc(currentUser?.name || 'User')}</strong></p>
+      ${isAdmin ? `
+        <button class="more-item" data-go="analysis">
+          <span class="more-item-left">${ico('chart', 20)} <span>Analysis Reports (Admin)</span></span>
+          <span>›</span>
+        </button>
+      ` : ''}
       <button class="more-item" data-go="manage">
         <span class="more-item-left">${ico('plus', 20)} <span>Add Flowers &amp; Parties</span></span>
         <span>›</span>
       </button>
       <button class="more-item" data-go="payments">
-        <span class="more-item-left">${ico('wallet', 20)} <span>Payments &amp; Expenses</span></span>
+        <span class="more-item-left">${ico('wallet', 20)} <span>Payments, Adjustments &amp; Expenses</span></span>
         <span>›</span>
       </button>
       <button class="more-item" data-go="sync">
@@ -1294,6 +1462,7 @@ function render() {
   else if (currentTab === 'purchases') renderTradeForm(el, 'purchase');
   else if (currentTab === 'payments') renderPayments(el);
   else if (currentTab === 'ledgers') renderLedgers(el);
+  else if (currentTab === 'analysis') renderAnalysis(el);
   else if (currentTab === 'more') renderMore(el);
   else if (currentTab === 'manage') renderManage(el);
   else if (currentTab === 'users') renderUsers(el);
