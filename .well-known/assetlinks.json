@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.harrytector.twa",
+        "sha256_cert_fingerprints": ["17:E7:77:F3:A2:79:87:55:5D:26:12:13:D0:AD:B4:78:CA:09:9C:CB:B5:01:09:47:7A:E6:5D:23:06:03:33:71"]
+      }
+    }]
